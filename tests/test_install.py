@@ -62,6 +62,36 @@ class InstallerTest(unittest.TestCase):
         got = {r[0]: r[5] for r in ru.table() if r[0] in expected}
         self.assertEqual(expected, got)
 
+    def test_inherited_dialogs(self):
+        tables = {Path(row[0]).stem.casefold(): row for row in ru.table()
+                  if row[0].lower().endswith(".msg") and row[1] == "text"}
+        required = {
+            "cave01": {100},
+            "containr": set(range(100, 213)) - {197} | {400},
+            "ecmststr": {100, 101},
+            "hinote": {100, 101},
+            "nicatpw5": {100},
+            "zsdrvcar": {100, 101, 200, 210, 300, 400},
+        }
+        for name, ids in required.items():
+            src = (ru.DATA / tables[name][-1]).read_text("utf-8")
+            rows = re.findall(r"^\{(\d+)\}\{\}\{([^{}]*)\}", src, re.M)
+            self.assertEqual(len(rows), len(ids), name)
+            self.assertEqual({int(i) for i, _ in rows}, ids, name)
+            self.assertTrue(all(re.search("[а-яё]", row, re.I) for _, row in rows), name)
+
+    def test_layered_signs(self):
+        entries = {row[0].lower(): row for row in ru.table()}
+        for domain, prefix, parts, master in (
+            ("walls", "carw", ("002", "003", "004"), True),
+            ("walls", "rstew", tuple(f"{i:03d}" for i in range(35, 44)), False),
+            ("scenery", "morrbm", ("12", "13", "14", "17", "18"), False),
+        ):
+            for part in parts:
+                name = f"mods/mr/art/{domain}/{prefix}{part}.frm"
+                self.assertEqual(entries[name][1], "delta", name)
+                self.assertEqual(entries[name][2].startswith("master:"), master, name)
+
     def test_msg_ordinals_and_voice_keys(self):
         source = b"# {100}{}{ignored}\r\n{100}{V100}{read me}\r\n"
         patch = b"1\t100\t" + "Привет!".encode("cp1251") + ru.APPEND + b"{501}{}{...}\r\n"

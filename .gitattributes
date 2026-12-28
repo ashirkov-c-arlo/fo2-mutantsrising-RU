@@ -1,0 +1,9 @@
+# Game text may include DOS newlines, tabs and significant trailing spaces.
+* text=auto eol=lf
+patch/** -text -whitespace
+*.frm binary
+*.FRM binary
+*.mrd binary
+*.aaf binary
+*.fon binary
+*.png binary

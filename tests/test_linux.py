@@ -1,5 +1,6 @@
 """Installation in a Steam library with synthetic game files."""
 from pathlib import Path
+import struct
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -122,38 +123,107 @@ class LinuxInstallTest(unittest.TestCase):
 
 
 class FontTest(unittest.TestCase):
-    def test_native_russian_glyphs_use_game_line_height(self):
-        path = ru.DATA / "new/mods/mr"
-        template = (path / "font1.aaf").read_bytes()
-        russian = (path / "font0.aaf").read_bytes()
-        height, glyphs = fonts._read(template, True)
-        glyphs[0xc0] = (0, [])
-        master = {"text/english/font1.aaf": fonts._write(template, glyphs, True),
-                  "text/russian/font1.aaf": russian}
-        out = fonts.localized_font(master, "font1.aaf", template)
-        new_height, merged = fonts._read(out, True)
-        self.assertEqual(height, new_height)
-        self.assertEqual(merged[0xc0][0], fonts._read(russian, True)[1][0xc0][0])
-        self.assertEqual(len(merged[0xc0][1]), height)
+    def test_clean_install_uses_mojave_in_both_directories(self):
+        built = fonts.build()
+        rows = [row for row in ru.table() if row[0] in fonts.TARGETS]
+        with TemporaryDirectory() as tmp, patch.object(ru, "table", return_value=rows), \
+                patch.object(ru.Master, "get") as get:
+            installed = dict(ru.assembled(Path(tmp), master=Path(tmp) / "master.dat"))
+        get.assert_not_called()
+        self.assertEqual(installed, {name: built[Path(name).name] for name in fonts.TARGETS})
 
-    def test_game_metrics_and_cyrillic(self):
-        for name in sorted(fonts.NAMES):
-            with self.subTest(font=name):
-                template = (ru.DATA / "new/mods/mr" / name).read_bytes()
-                aaf = name.endswith(".aaf")
-                height, glyphs = fonts._read(template, aaf)
-                self.assertEqual(fonts._write(template, glyphs, aaf), template)
-                self.assertEqual(fonts.localized_font({name: template}, name, b""), template)
-                glyphs[ord("A")] = glyphs[ord("Z")]
-                for n in fonts.LETTERS.encode("cp1251"):
-                    glyphs[n] = (0, [])
-                base = fonts._write(template, glyphs, aaf)
-                out = fonts.localized_font({name: base}, name, template)
-                new_height, merged = fonts._read(out, aaf)
-                self.assertEqual(height, new_height)
-                self.assertEqual(glyphs[:128], merged[:128])
-                self.assertEqual(merged[0xc0], glyphs[ord("A")])
-                for n in fonts.LETTERS.encode("cp1251"):
-                    self.assertTrue(any(map(any, merged[n][1])), n)
-                with self.assertRaises(ValueError):
-                    fonts.localized_font({name: template[:2100]}, name, template)
+    def test_missing_font_entry_stops_install(self):
+        lines = ru.MANIFEST.read_text("utf-8").splitlines()
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "manifest.tsv"
+            path.write_text("\n".join(s for s in lines if not s.startswith("mods/mr/font1.aaf\t")), "utf-8")
+            with patch.object(ru, "MANIFEST", path), self.assertRaisesRegex(ValueError, "полного набора шрифтов"):
+                list(ru.table())
+
+    def test_mojave_baselines(self):
+        letters = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        heights = {"font0.aaf": 11, "font1.aaf": 9, "font2.aaf": 16,
+                   "font3.aaf": 12, "font4.aaf": 16, "font0.fon": 9}
+        for name, height in heights.items():
+            data = (ru.DATA / "new/mods/mr" / name).read_bytes()
+            actual, glyphs = fonts._read(data, name.endswith(".aaf"))
+            self.assertEqual(actual, height, name)
+            baseline = {9: 7, 11: 8, 12: 9, 16: 12}[height]
+            for char in letters + letters.lower() + "0123456789":
+                _, rows = glyphs[char.encode("cp1251")[0]]
+                last = height - len(rows) + max(y for y, row in enumerate(rows) if any(row))
+                expected = height - 1 if char in "ДЦЩдруфцщQgjpqy" else baseline
+                self.assertEqual(last, expected, (name, char))
+
+    def test_mojave_fits_fixed_columns(self):
+        data = (ru.DATA / "new/mods/mr/font1.aaf").read_bytes()
+        height, glyphs = fonts._read(data, True)
+        gap, space, lead = struct.unpack_from(">HHH", data, 6)
+        self.assertEqual(height + lead, 9)
+
+        def width(text):
+            return sum((space if c == 32 else glyphs[c][0]) + gap for c in text.encode("cp1251"))
+
+        def messages(name):
+            lines = (ru.DATA / f"messages/game/{name}.tsv").read_text("utf-8").splitlines()
+            return {int(i): text for _, i, text in (line.split("\t", 2) for line in lines)}
+
+        inventory = messages("INVENTRY")
+        for i in range(14):
+            self.assertLessEqual(width(inventory[i]), 24 if i < 7 else 64, inventory[i])
+        self.assertLessEqual(width(inventory[20] + " 999/999"), 120)
+        self.assertLessEqual(width(inventory[24] + " 10-36"), 120)
+        editor = messages("EDITOR")
+        for i in range(301, 312):
+            self.assertLessEqual(width(editor[i].rstrip()), 94, editor[i])
+        for i, text in messages("PIPBOY").items():
+            if 400 <= i <= 420 or i >= 1000:
+                self.assertLessEqual(width(text), 175 if i < 1000 else 350, i)
+
+
+class FontRepairTest(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.mod = Path(tmp.name) / "Fallout 2/MutantsRising"
+        for name in fonts.TARGETS | {ru.VERSION_FILE, "README-RU.txt", "data/SAVEGAME/SLOT01/SAVE.DAT", "ddraw.ini"}:
+            path = self.mod / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(name.encode())
+        marker = patch.object(ru, "VERSION_SHA", ru.digest(ru.VERSION_FILE.encode()))
+        marker.start()
+        self.addCleanup(marker.stop)
+
+    def test_only_fonts_change_and_repeat_is_safe(self):
+        saves = ru.save_hashes(self.mod)
+        ru.repair_fonts(self.mod)
+        ru.repair_fonts(self.mod)
+        backup, = self.mod.parent.glob("MutantsRising-before-fonts-*")
+        self.assertEqual(len(fonts.TARGETS), 12)
+        for name in fonts.TARGETS:
+            self.assertEqual((backup / name).read_bytes(), name.encode())
+            self.assertEqual((self.mod / name).read_bytes(), (ru.DATA / "new" / name).read_bytes())
+        self.assertEqual(ru.save_hashes(self.mod), saves)
+        self.assertEqual((self.mod / "ddraw.ini").read_bytes(), b"ddraw.ini")
+
+    def test_reject_symlink_before_changes(self):
+        path = self.mod / "mods/mr/font1.aaf"
+        path.unlink()
+        path.symlink_to(self.mod / "ddraw.ini")
+        with self.assertRaisesRegex(ValueError, "обычного файла"):
+            ru.repair_fonts(self.mod)
+        self.assertFalse(list(self.mod.parent.glob("MutantsRising-before-fonts-*")))
+        self.assertEqual((self.mod / "ddraw.ini").read_bytes(), b"ddraw.ini")
+
+    def test_rollback_if_a_font_cannot_be_replaced(self):
+        replace = Path.replace
+
+        def fail_one(path, target):
+            if path.name == "font2.aaf" and ".mr-fonts-" in str(path):
+                raise OSError("cannot replace font")
+            return replace(path, target)
+
+        with patch.object(Path, "replace", fail_one), self.assertRaisesRegex(OSError, "cannot replace font"):
+            ru.repair_fonts(self.mod)
+        for name in fonts.TARGETS:
+            self.assertEqual((self.mod / name).read_bytes(), name.encode())

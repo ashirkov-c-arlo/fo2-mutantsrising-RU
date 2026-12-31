@@ -9,8 +9,9 @@
 | `patch/messages/dialog` | Диалоги, терминалы, объекты и сообщения сценариев |
 | `patch/messages/game` | Интерфейс, навыки, предметы, боевые сообщения и журнал |
 | `patch/text` | Субтитры, биографии, титры и дополнительные таблицы |
-| `patch/new` | Шаблоны кириллицы и новые элементы интерфейса |
-| `fonts.py` | Сборка шрифтов из `master.dat` и шаблонов перевода |
+| `patch/new` | Готовые файлы шрифта «Мохаве» и новые элементы интерфейса |
+| `mojave.txt` | Рисунки знаков «Мохаве» на сетке высотой 9 пикселей |
+| `fonts.py` | Сборка и проверка шрифтов AAF и FON в кодировке Windows-1251 |
 | `patch/delta` | Двоичные изменения рисунков, настроек и скриптов |
 | `patch/manifest.tsv` | Связь между ресурсами и файлами патча, размеры и SHA-256 |
 
@@ -31,6 +32,8 @@ $master = "D:\Games\Fallout 2\master.dat"
 python install.py $mod --verify --master $master
 ```
 
+Если изменили `mojave.txt`, сначала выполните `python fonts.py`. Команда создаёт пять файлов AAF и один FON в каждой из двух папок. Установщик копирует готовые файлы и не использует шрифты из `master.dat`.
+
 После редактирования обновите размеры и контрольные суммы, просмотрите изменения и повторите тесты.
 
 ```powershell
@@ -41,7 +44,7 @@ python install.py $mod --verify --master $master
 python install.py $mod --overlay "RU.zip" --master $master
 ```
 
-Команда `--refresh` требует исходные рисунки английской Fallout 2. Она обновляет только размеры и выходные контрольные суммы манифеста. Для шрифтов манифест проверяет шаблоны до объединения с локальными буквами. Не включайте шрифты из `master.dat` в репозиторий. В репозитории сохраняются переведённые поля, новые файлы и двоичные правки. Готовый ZIP для ручной установки генерируется локально.
+Команда `--refresh` требует исходные рисунки английской Fallout 2. Она обновляет только размеры и выходные контрольные суммы манифеста. Манифест проверяет комплектные шрифты. Файлы каждого шрифта в `patch/new/mods/mr` и `patch/new/mods/mr/text/english` должны совпадать. Не включайте шрифты из `master.dat` в репозиторий. В репозитории сохраняются переведённые поля, новые файлы и двоичные правки. Готовый ZIP для ручной установки генерируется локально.
 
 Для сборки Windows-установщика понадобятся PowerShell, Python и компилятор C# из .NET Framework 4.8. Параметр `-Out` задаёт каталог относительно корня проекта. Для повторной сборки выберите новую пустую папку.
 
@@ -53,6 +56,6 @@ python install.py $mod --overlay "RU.zip" --master $master
 
 ## Источники и благодарности
 
-Основой служат [Mutants Rising от Nuclear Winter Studios](https://github.com/Tygernoot/fo2-mutantsrising), [русский перевод mindwork73](https://github.com/mindwork73/fo2-mutantsrising-RU) и английские ресурсы Fallout 2. Логика отображения сверялась с [Fallout 2 Community Edition](https://github.com/fallout2-ce/fallout2-ce). За дополнительными английскими таблицами обращались к [архиву проекта Fallout 2 PT-BR](https://github.com/michelmilezzi/fallout2-ptbr). Условия использования шрифта приведены в [OFL.txt](patch/OFL.txt).
+Основой служат [Mutants Rising от Nuclear Winter Studios](https://github.com/Tygernoot/fo2-mutantsrising), [русский перевод mindwork73](https://github.com/mindwork73/fo2-mutantsrising-RU) и английские ресурсы Fallout 2. Логика отображения сверялась с [Fallout 2 Community Edition](https://github.com/fallout2-ce/fallout2-ce). За дополнительными английскими таблицами обращались к [архиву проекта Fallout 2 PT-BR](https://github.com/michelmilezzi/fallout2-ptbr). Условия использования Roboto Condensed приведены в [OFL.txt](patch/OFL.txt).
 
 Перевод и адаптация графики выполнены с помощью ИИ. Сложные сцены, шутки и обращения лучше проверять в контексте всего разговора. Полезнее всего конкретный пример с предложением, как передать смысл и характер говорящего.

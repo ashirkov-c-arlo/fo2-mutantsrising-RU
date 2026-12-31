@@ -69,6 +69,7 @@ def original(path):
 
 def table():
     seen = set()
+    missing_fonts = fonts.TARGETS.copy()
     for line in MANIFEST.read_text("utf-8").splitlines():
         if line.startswith("#"):
             continue
@@ -78,7 +79,11 @@ def table():
         require(name.casefold() not in seen, "Повторяется " + name)
         require(mode in ("msg", "text", "raw", "delta"), "Неизвестный метод " + mode)
         seen.add(name.casefold())
+        if name in missing_fonts:
+            require(mode == "raw" and base == "new", "Неверная запись шрифта " + name)
+            missing_fonts.remove(name)
         yield name, mode, base, before, int(size), after, data
+    require(not missing_fonts, "В переводе нет полного набора шрифтов.")
 
 
 def mod_file(source, name):
@@ -149,7 +154,7 @@ def delta(source, patch):
 
 
 class Master:
-    """Fallout 2 DAT2. Only decompress the requested graphics and fonts."""
+    """Fallout 2 DAT2. Only decompress the requested original graphics."""
     LIMIT = 8 * 1024 * 1024
 
     def __init__(self, path):
@@ -190,7 +195,7 @@ class Master:
             require(0 < n <= 1024 and pos + n + 13 <= length, "DAT2")
             key = buf[pos:pos+n].decode("latin1").replace("\\", "/").lower()
             pos += n
-            if key in fonts.KEYS or (key.startswith("art/") and key.endswith(".frm")):
+            if key.startswith("art/") and key.endswith(".frm"):
                 self.files[key] = struct.unpack_from("<BIII", buf, pos) if key not in self.files else None
             pos += 13
         require(pos == length, "DAT2")
@@ -254,7 +259,6 @@ def gender_config(data, name):
 
 def assembled(z, refresh=False, master=None, strict=False):
     skipped = total = 0
-    font_cache = {}
     with Master(master) as dat:
         for name, mode, base, before, size, after, data in table():
             if isinstance(z, Path):
@@ -274,17 +278,7 @@ def assembled(z, refresh=False, master=None, strict=False):
                 if isinstance(z, Path) and name in GENDER_SETTINGS and digest(src) != before:
                     yield name, gender_config(src, name)
                     continue
-            out = assemble_one(src, name, mode, before, size, after, data, refresh)
-            font = name.rsplit("/", 1)[-1]
-            if master and not refresh and font in fonts.NAMES:
-                if font not in font_cache:
-                    try:
-                        font_cache[font] = fonts.localized_font(dat, font, out)
-                    except (ValueError, struct.error):
-                        print(f"Не удалось прочитать {font}. Использую шрифт перевода.", file=sys.stderr)
-                        font_cache[font] = out
-                out = font_cache[font]
-            yield name, out
+            yield name, assemble_one(src, name, mode, before, size, after, data, refresh)
     if skipped:
         print(f"Предупреждение. Пропущено {skipped} из {total} изображений Fallout 2. "
               "Файл master.dat отсутствует или отличается. Для полного перевода используйте "
@@ -369,13 +363,54 @@ def save_hashes(folder):
     return hashes
 
 
-def install_in_place(mod, gender=None):
+def installed_mod(mod):
     require(mod.is_dir() and not mod.is_symlink(), "Укажите папку установленного MutantsRising.")
     mod = mod.resolve()
-    master = game_master(mod.parent)
     require((mod / VERSION_FILE).is_file() and digest(mod_file(mod, VERSION_FILE)) == VERSION_SHA,
-            "Нужна оригинальная установка Mutants Rising 1.0.3, не папка Fallout 2.")
-    require(not (mod / "README-RU.txt").exists(), "Перевод уже установлен. Используйте чистую копию 1.0.3.")
+            "Нужна папка Mutants Rising 1.0.3, не папка Fallout 2.")
+    return mod
+
+
+def repair_fonts(mod):
+    mod = installed_mod(mod)
+    require((mod / "README-RU.txt").is_file(), "В этой папке нет установленного перевода.")
+    originals = {name: mod_file(mod, name) for name in fonts.TARGETS}
+    replacements = {}
+    for name, mode, base, before, size, after, data in table():
+        if name in fonts.TARGETS:
+            replacements[name] = assemble_one(b"", name, mode, before, size, after, data, False)
+    if originals == replacements:
+        print("Шрифт «Мохаве» уже установлен.")
+        return
+
+    backup = Path(tempfile.mkdtemp(dir=mod.parent, prefix=mod.name + "-before-fonts-"))
+    print(f"Резервная копия шрифтов: {backup}", flush=True)
+    with tempfile.TemporaryDirectory(dir=mod, prefix=".mr-fonts-") as tmp:
+        stage = Path(tmp)
+        for name, data in replacements.items():
+            (backup / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(mod / name, backup / name)
+            require((backup / name).read_bytes() == originals[name], "Шрифт изменился: " + name)
+            (stage / name).parent.mkdir(parents=True, exist_ok=True)
+            (stage / name).write_bytes(data)
+            require((stage / name).read_bytes() == data, "Ошибка записи " + name)
+        replaced = []
+        try:
+            for name in replacements:
+                (stage / name).replace(mod / name)
+                replaced.append(name)
+        except BaseException:
+            for name in replaced:
+                (backup / name).replace(mod / name)
+            raise
+    print("Шрифт «Мохаве» установлен. Запустите игру заново.")
+
+
+def install_in_place(mod, gender=None):
+    mod = installed_mod(mod)
+    master = game_master(mod.parent)
+    require(not (mod / "README-RU.txt").exists(),
+            "Перевод уже установлен. Для замены шрифта укажите --repair-fonts вместо --in-place.")
     require(shutil.disk_usage(mod.parent).free >= 2600000000, "Для копии нужно не менее 2,6 ГБ.")
     print("Проверяю исходные файлы и собираю перевод…", flush=True)
     translated = dict(assembled(mod, master=master))
@@ -401,7 +436,7 @@ def install_in_place(mod, gender=None):
         except BaseException:
             backup.rename(mod)
             raise
-    print(f"Перевод установлен: {mod}. Запускайте игру прежним способом.")
+    print(f"Перевод со шрифтом «Мохаве» установлен: {mod}. Запускайте игру прежним способом.")
 
 
 def install(z, game):
@@ -437,7 +472,8 @@ def install(z, game):
             require(path.read_bytes() == data, "Ошибка записи " + name)
         require(not os.path.lexists(dest), f"Папка уже существует — {dest}")
         work.rename(dest)
-    print(f"Готово. Русифицировано файлов — {count}. Запуск из {dest / 'fallout2-ce.exe'}")
+    print(f"Перевод со шрифтом «Мохаве» установлен. Русифицировано файлов — {count}. "
+          f"Запуск из {dest / 'fallout2-ce.exe'}")
 
 
 def refresh_manifest(z, master=None):
@@ -459,6 +495,8 @@ def main():
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--in-place", type=Path, metavar="MOD",
                          help="Установить перевод поверх MutantsRising и сохранить оригинал")
+    actions.add_argument("--repair-fonts", type=Path, metavar="MOD",
+                         help="Установить только шрифт «Мохаве» для действующего перевода")
     actions.add_argument("--game", type=Path, help="Папка Fallout 2 с master.dat и critter.dat")
     actions.add_argument("--overlay", type=Path, help="Создать ZIP перевода для ручной установки")
     actions.add_argument("--verify", action="store_true", help="Собрать и проверить в памяти")
@@ -468,6 +506,11 @@ def main():
     parser.add_argument("--gender", choices=("male", "female"),
                         help="Только для --in-place: задать род героя, если движок не выбирает его сам")
     args = parser.parse_args()
+    if args.repair_fonts:
+        if args.archive or args.master or args.gender:
+            parser.error("Для --repair-fonts укажите только папку мода.")
+        repair_fonts(args.repair_fonts)
+        return
     if args.in_place:
         if args.archive or args.master:
             parser.error("Для --in-place укажите только папку мода, без ZIP и --master.")

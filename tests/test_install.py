@@ -52,15 +52,44 @@ class InstallerTest(unittest.TestCase):
         actual = {f.relative_to(ru.DATA).as_posix() for f in ru.DATA.rglob("*") if f.is_file()}
         self.assertSetEqual(payloads | {"manifest.tsv"}, actual)
 
-    def test_official_fixes(self):
-        # Output checksums taken from the official hotfix_v1.0.0.zip, 2026-12-27.
-        expected = {
-            "Elevators.ini": "80015a5d7727b7cf8a6aaf4622aa0e72a40d0098999eb84e74b3c8a16ae7eedd",
-            "mods/mr/scripts/ECTRVLR.int": "77fb2a0fe35d0dac175570a836cf6cccbe26a9091ef9af71b0418a33579e150d",
-            "mods/mr/scripts/GROOMS3.int": "4d67d76b49851bf0b281b19b4d278c88dc0e0d19434aacb2e74cdcafdaee11ac",
-        }
-        got = {r[0]: r[5] for r in ru.table() if r[0] in expected}
-        self.assertEqual(expected, got)
+    def test_release_103(self):
+        destinations = {r[0] for r in ru.table()}
+        self.assertTrue(destinations.isdisjoint({"Elevators.ini", "mods/mr/scripts/CEDC23.int",
+                                                "mods/mr/scripts/ECTRVLR.int", "mods/mr/scripts/GROOMS3.int"}))
+        self.assertTrue(ru.GENDER_SETTINGS.keys() <= destinations)
+        installer = (ru.ROOT / "windows/Installer.cs").read_text("utf-8")
+        self.assertIn(ru.ORIGINAL_SHA, installer)
+        self.assertIn(str(ru.ARCHIVE_SIZE) + "L", installer)
+        for path, index, mid, text in (
+            ("dialog/VLTC2", 75, 337, "кто ещё выбрался"),
+            ("dialog/VLTC2", 485, 7086, "Моя не знать"),
+            ("dialog/DGC20", 29, 129, "%s"),
+            ("dialog/CEDC48", 23, 192, "Братством"),
+            ("game/COMBAT", 488, 2020, "голова"),
+            ("game/COMBAT", 597, 2141, "левая клешня"),
+            ("game/COMBATAI", 2074, 33027, "Кактус"),
+            ("game/MAP", 479, 614, "Фермы"),
+            ("game/MAP", 480, 615, "Руины"),
+        ):
+            rows = (ru.DATA / "messages" / (path + ".tsv")).read_text("utf-8").splitlines()
+            row, = (r for r in rows if r.startswith(f"{index}\t{mid}\t"))
+            self.assertIn(text, row)
+
+    def test_gender_markers_only_in_dialog(self):
+        total = 0
+        for name, mode, *_, data in ru.table():
+            if mode not in ("msg", "text"):
+                continue
+            payload = (ru.DATA / data).read_text("utf-8").encode("cp1251")
+            if b"^" not in payload:
+                continue
+            self.assertIn("/dialog/", name)
+            total += len(ru.GENDER_WORDS.findall(payload))
+            for choice in (rb"\1", rb"\2"):
+                resolved = ru.GENDER_WORDS.sub(choice, payload)
+                self.assertNotIn(b"^", resolved, data)
+                self.assertEqual(ru.FORMAT.findall(payload), ru.FORMAT.findall(resolved), data)
+        self.assertGreater(total, 3000)
 
     def test_inherited_dialogs(self):
         tables = {Path(row[0]).stem.casefold(): row for row in ru.table()
@@ -100,6 +129,11 @@ class InstallerTest(unittest.TestCase):
         for bad in (b"1\t444\tX", b"2\t100\tX", b"1\t100\t{a}", b"1\t100\ta\n1\t100\tb"):
             with self.assertRaises(ValueError):
                 ru.apply_msg(source, bad)
+
+    def test_placeholders(self):
+        with self.assertRaisesRegex(ValueError, "подстановки"):
+            ru.apply_msg(b"{123}{}{Hello %s: %d}", b"0\t123\t%d %s")
+        self.assertEqual(ru.apply_msg(b"{123}{}{5% discount}", b"0\t123\t5%"), b"{123}{}{5%}")
 
     def test_patch_instructions(self):
         block = lambda x, y: struct.pack("<II", x, y)

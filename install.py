@@ -13,14 +13,24 @@ import tempfile
 from zipfile import ZipFile, ZipInfo, BadZipFile, ZIP_DEFLATED
 import zlib
 
+import fonts
+
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "patch"
 MANIFEST = DATA / "manifest.tsv"
 MOD = "MutantsRising/"
 DEST = "MutantsRising-RU"
-ORIGINAL_SHA = "1c8368c91b212f08b959ad7d3e155882968022b3d89a16da4d1de89fb27970eb"
-ARCHIVE_SIZE = 1268894695
+ORIGINAL_SHA = "f07443941c89eeeadf4f9cd5db2ade39cad8bf7fd10306ba86b2937f2ac9ce47"
+ARCHIVE_SIZE = 1265668868
+VERSION_FILE = "mods/mr/scripts/gl_ncr_loot_bag.int"
+VERSION_SHA = "34dc689d10eabd774f08030cc7f34c7046189d0711dabcb28e9c650188788cd6"
+GENDER_SETTINGS = {
+    "data/config/game#patch.cfg": (b"dialog", b"gender_words"),
+    "ddraw.ini": (b"Misc", b"DialogGenderWords"),
+}
+GENDER_WORDS = re.compile(rb"<([^<>^{}\r\n]+)\^([^<>^{}\r\n]+)>")
 FIELD = re.compile(rb"\{(\d+)\}\{[^}]*\}\{([^}]*)\}")
+FORMAT = re.compile(rb"%(?:[-+#0]*\d*(?:\.\d+)?)?[cdiufesxX%]")
 APPEND = b"\n@@APPEND@@\n"
 META = ("OFL.txt", "README-RU.txt")
 
@@ -46,7 +56,7 @@ def safe(name):
 def original(path):
     with open(path, "rb") as stream:
         require(os.fstat(stream.fileno()).st_size == ARCHIVE_SIZE,
-                "Нужен оригинальный ZIP Mutants Rising 1.0.0. Размер не совпадает.")
+                "Нужен оригинальный ZIP Mutants Rising 1.0.3. Размер не совпадает.")
         h = sha256()
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(block)
@@ -71,17 +81,34 @@ def table():
         yield name, mode, base, before, int(size), after, data
 
 
+def mod_file(source, name):
+    if isinstance(source, Path):
+        path = source / name
+        require(path.resolve() == path and path.is_file(), f"Нет обычного файла {path}")
+        return path.read_bytes()
+    return source.read(MOD + name)
+
+
 def baseline(z, name, base):
     if base == "new":
-        require(MOD + name not in z.NameToInfo, "Файл уже есть в архиве " + name)
+        if not isinstance(z, Path):
+            require(MOD + name not in z.NameToInfo, "Файл уже есть в архиве " + name)
         return b""
     if base == "file":
-        return z.read(MOD + name)
+        return mod_file(z, name)
     # A packed member of one of the DAT archives shipped with the original mod.
     dat, offset, packed = base.split(":")
-    data = z.read(MOD + safe(dat))
-    pos = int(offset)
-    return zlib.decompress(data[pos:pos + int(packed)])
+    data = mod_file(z, safe(dat))
+    pos, length = int(offset), int(packed)
+    require(pos >= 0 and 0 < length <= len(data) - pos, f"Нет ресурса {name} в {dat}")
+    # An installed DAT has not passed the release ZIP check.
+    decoder = zlib.decompressobj()
+    try:
+        result = decoder.decompress(data[pos:pos + length], Master.LIMIT)
+    except zlib.error as error:
+        raise ValueError(f"Повреждён ресурс {name} в {dat}") from error
+    require(decoder.eof and not decoder.unused_data, f"Неверный размер ресурса {name} в {dat}")
+    return result
 
 
 def apply_msg(source, payload):
@@ -97,6 +124,7 @@ def apply_msg(source, payload):
         require(last < i < len(matches), "Неверная позиция поля " + str(i))
         m = matches[i]
         require(m[1] == msg_id, "Изменился номер реплики " + str(i))
+        require(FORMAT.findall(m[2]) == FORMAT.findall(value), "Изменились подстановки в поле " + str(i))
         require(not any(c in value for c in (b"{", b"}", b"\r", b"\0")), "Ошибка в поле " + str(i))
         pieces.extend((source[pos:m.start(2)], value))
         pos, last = m.end(2), i
@@ -121,7 +149,7 @@ def delta(source, patch):
 
 
 class Master:
-    """Fallout 2 DAT2. Only decompress the requested original graphics."""
+    """Fallout 2 DAT2. Only decompress the requested graphics and fonts."""
     LIMIT = 8 * 1024 * 1024
 
     def __init__(self, path):
@@ -162,7 +190,7 @@ class Master:
             require(0 < n <= 1024 and pos + n + 13 <= length, "DAT2")
             key = buf[pos:pos+n].decode("latin1").replace("\\", "/").lower()
             pos += n
-            if key.startswith("art/") and key.endswith(".frm"):
+            if key in fonts.KEYS or (key.startswith("art/") and key.endswith(".frm")):
                 self.files[key] = struct.unpack_from("<BIII", buf, pos) if key not in self.files else None
             pos += 13
         require(pos == length, "DAT2")
@@ -197,10 +225,43 @@ def master_key(name, base, mode):
     return key
 
 
+def gender_config(data, name):
+    """Change only the engine switch in a user-edited config."""
+    section, key = GENDER_SETTINGS[name]
+    newline = b"\r\n" if b"\r\n" in data else b"\n"
+    lines = data.splitlines(keepends=True)
+    active, header, found = False, None, False
+    for i, line in enumerate(lines):
+        group = re.match(rb"\s*\[([^]]+)\]", line)
+        if group:
+            active = group[1].strip().lower() == section.lower()
+            if active:
+                header = i
+            continue
+        label, sep, value = line.partition(b"=")
+        if active and sep and label.strip().lower() == key.lower():
+            lines[i] = label + sep + re.sub(rb"^([ \t]*)[^;#\s]*", rb"\g<1>1", value, count=1)
+            found = True
+    if not found:
+        if header is None:
+            lines.append(newline + b"[" + section + b"]" + newline)
+            header = len(lines) - 1
+        if not lines[header].endswith(b"\n"):
+            lines[header] += newline
+        lines.insert(header + 1, key + b"=1" + newline)
+    return b"".join(lines)
+
+
 def assembled(z, refresh=False, master=None, strict=False):
     skipped = total = 0
+    font_cache = {}
     with Master(master) as dat:
         for name, mode, base, before, size, after, data in table():
+            if isinstance(z, Path):
+                require(name.startswith("mods/mr/") or name in GENDER_SETTINGS or name in META,
+                        f"Файл вне области перевода: {name}")
+                if base != "file":
+                    require(not os.path.lexists(z / name), f"Файл уже существует: {name}")
             if base.startswith("master:"):
                 total += 1
                 src = dat.get(master_key(name, base, mode))
@@ -210,7 +271,20 @@ def assembled(z, refresh=False, master=None, strict=False):
                     continue
             else:
                 src = baseline(z, name, base)
-            yield name, assemble_one(src, name, mode, before, size, after, data, refresh)
+                if isinstance(z, Path) and name in GENDER_SETTINGS and digest(src) != before:
+                    yield name, gender_config(src, name)
+                    continue
+            out = assemble_one(src, name, mode, before, size, after, data, refresh)
+            font = name.rsplit("/", 1)[-1]
+            if master and not refresh and font in fonts.NAMES:
+                if font not in font_cache:
+                    try:
+                        font_cache[font] = fonts.localized_font(dat, font, out)
+                    except (ValueError, struct.error):
+                        print(f"Не удалось прочитать {font}. Использую шрифт перевода.", file=sys.stderr)
+                        font_cache[font] = out
+                out = font_cache[font]
+            yield name, out
     if skipped:
         print(f"Предупреждение. Пропущено {skipped} из {total} изображений Fallout 2. "
               "Файл master.dat отсутствует или отличается. Для полного перевода используйте "
@@ -237,7 +311,7 @@ def assemble_one(src, name, mode, before, size, after, data, refresh):
 
 
 def store(z, name, data):
-    info = ZipInfo(name, (2026, 12, 28, 0, 0, 0))
+    info = ZipInfo(name, (2026, 12, 31, 0, 0, 0))
     info.compress_type = ZIP_DEFLATED
     info.create_system = 3
     info.external_attr = 0o100644 << 16
@@ -271,16 +345,72 @@ def bundle():
         yield data, (DATA / data).read_bytes()
 
 
+def game_master(game):
+    files = {p.name.lower(): p for p in game.iterdir() if p.is_file()}
+    for name in ("master.dat", "critter.dat"):
+        require(name in files, f"В папке Fallout 2 отсутствует {name}")
+    return files["master.dat"]
+
+
+def save_hashes(folder):
+    hashes = {}
+    for data in folder.iterdir():
+        if data.name.lower() != "data" or not data.is_dir():
+            continue
+        for saves in data.iterdir():
+            if saves.name.lower() != "savegame":
+                continue
+            require(not data.is_symlink() and not saves.is_symlink() and saves.is_dir(),
+                    f"Нужна отдельная копия сохранений. Проверьте {saves}")
+            for path in saves.rglob("*"):
+                require(not path.is_symlink(), f"Ссылка в папке сохранений: {path}")
+                if path.is_file():
+                    hashes[path.relative_to(folder)] = digest(path.read_bytes())
+    return hashes
+
+
+def install_in_place(mod, gender=None):
+    require(mod.is_dir() and not mod.is_symlink(), "Укажите папку установленного MutantsRising.")
+    mod = mod.resolve()
+    master = game_master(mod.parent)
+    require((mod / VERSION_FILE).is_file() and digest(mod_file(mod, VERSION_FILE)) == VERSION_SHA,
+            "Нужна оригинальная установка Mutants Rising 1.0.3, не папка Fallout 2.")
+    require(not (mod / "README-RU.txt").exists(), "Перевод уже установлен. Используйте чистую копию 1.0.3.")
+    require(shutil.disk_usage(mod.parent).free >= 2600000000, "Для копии нужно не менее 2,6 ГБ.")
+    print("Проверяю исходные файлы и собираю перевод…", flush=True)
+    translated = dict(assembled(mod, master=master))
+    with tempfile.TemporaryDirectory(dir=mod.parent, prefix=".mr-ru-") as tmp:
+        stage = Path(tmp) / mod.name
+        print("Копирую игру вместе с сохранениями…", flush=True)
+        shutil.copytree(mod, stage, symlinks=True)
+        for name, data in translated.items():
+            path = stage / name
+            require(path.resolve() == path, f"Символьная ссылка в пути {name}")
+            if gender and name.lower().startswith("mods/mr/text/english/dialog/"):
+                data = GENDER_WORDS.sub(rb"\1" if gender == "male" else rb"\2", data)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            require(path.read_bytes() == data, "Ошибка записи " + name)
+        require(save_hashes(stage) == save_hashes(mod), "Сохранения изменились. Закройте игру и повторите установку.")
+        # Keep the original outside the temporary tree, even if activation fails.
+        backup = Path(tempfile.mkdtemp(dir=mod.parent, prefix=mod.name + "-before-RU-")) / mod.name
+        print(f"Резервная копия: {backup}", flush=True)
+        mod.rename(backup)
+        try:
+            stage.rename(mod)
+        except BaseException:
+            backup.rename(mod)
+            raise
+    print(f"Перевод установлен: {mod}. Запускайте игру прежним способом.")
+
+
 def install(z, game):
     game = game.resolve()
-    for name in ("master.dat", "critter.dat"):
-        require(any(p.name.lower() == name and p.is_file() for p in game.iterdir()),
-                f"В папке Fallout 2 отсутствует {name}")
+    master = game_master(game)
     dest = game / DEST
     require(not os.path.lexists(dest), f"{dest} уже существует. Сохраните копию отдельно.")
     require(shutil.disk_usage(game).free >= 2600000000, "Освободите 2,6 ГБ на диске.")
     print("Собираю русификацию и проверяю файлы…", flush=True)
-    master = next(p for p in game.iterdir() if p.name.lower() == "master.dat" and p.is_file())
     localized = dict(assembled(z, master=master))
     count = len(localized)
     with tempfile.TemporaryDirectory(dir=game, prefix=".mr-ru-") as tmp:
@@ -324,23 +454,34 @@ def refresh_manifest(z, master=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Русификация Mutants Rising 1.0.0")
+    parser = argparse.ArgumentParser(description="Русификация Mutants Rising 1.0.3")
     parser.add_argument("archive", nargs="?", type=Path, help="Оригинальный архив мода")
     actions = parser.add_mutually_exclusive_group(required=True)
+    actions.add_argument("--in-place", type=Path, metavar="MOD",
+                         help="Установить перевод поверх MutantsRising и сохранить оригинал")
     actions.add_argument("--game", type=Path, help="Папка Fallout 2 с master.dat и critter.dat")
     actions.add_argument("--overlay", type=Path, help="Создать ZIP перевода для ручной установки")
     actions.add_argument("--verify", action="store_true", help="Собрать и проверить в памяти")
     actions.add_argument("--bundle", type=Path, help="Собрать ресурс для Windows-установщика")
     actions.add_argument("--refresh", action="store_true", help="Для редакторов. Пересчитать манифест")
     parser.add_argument("--master", type=Path, help="Английский master.dat для --overlay, --verify и --refresh")
+    parser.add_argument("--gender", choices=("male", "female"),
+                        help="Только для --in-place: задать род героя, если движок не выбирает его сам")
     args = parser.parse_args()
+    if args.in_place:
+        if args.archive or args.master:
+            parser.error("Для --in-place укажите только папку мода, без ZIP и --master.")
+        install_in_place(args.in_place, args.gender)
+        return
+    if args.gender:
+        parser.error("--gender применим только с --in-place.")
     if args.master and (args.game or args.bundle):
         parser.error("--master применим только к --overlay, --verify и --refresh.")
     if args.bundle:
         create_zip(args.bundle, bundle())
         return
     if not args.archive:
-        parser.error("Укажите оригинальный ZIP версии 1.0.0.")
+        parser.error("Укажите оригинальный ZIP версии 1.0.3.")
     with original(args.archive) as z:
         if args.game:
             install(z, args.game)

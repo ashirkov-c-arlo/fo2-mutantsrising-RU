@@ -11,10 +11,10 @@ using System.Text.RegularExpressions;
 using System.Threading;
 
 [assembly: AssemblyTitle("Mutants Rising RU")]
-[assembly: AssemblyDescription("Русификация для Mutants Rising 1.0.0")]
+[assembly: AssemblyDescription("Русификация для Mutants Rising 1.0.3")]
 [assembly: AssemblyProduct("Mutants Rising RU")]
-[assembly: AssemblyVersion("1.0.0.2")]
-[assembly: AssemblyFileVersion("1.0.0.2")]
+[assembly: AssemblyVersion("1.0.3.1")]
+[assembly: AssemblyFileVersion("1.0.3.1")]
 
 namespace MutantsRisingRU
 {
@@ -22,8 +22,8 @@ namespace MutantsRisingRU
     {
         internal const string Name = "MutantsRising-RU";
         internal const string Root = "MutantsRising/";
-        const long ArchiveBytes = 1268894695L;
-        const string OriginalHash = "1c8368c91b212f08b959ad7d3e155882968022b3d89a16da4d1de89fb27970eb";
+        const long ArchiveBytes = 1265668868L;
+        const string OriginalHash = "f07443941c89eeeadf4f9cd5db2ade39cad8bf7fd10306ba86b2937f2ac9ce47";
         static readonly Encoding Utf8 = new UTF8Encoding(false, true);
         static readonly Encoding SingleByte = Encoding.GetEncoding(28591);
         static readonly Encoding Russian = Encoding.GetEncoding(1251, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
@@ -63,7 +63,7 @@ namespace MutantsRisingRU
 
         void VerifySource(FileStream stream)
         {
-            Check(stream.Length == ArchiveBytes, "Размер архива не совпадает. Нужен оригинальный ZIP Mutants Rising 1.0.0.");
+            Check(stream.Length == ArchiveBytes, "Размер архива не совпадает. Нужен оригинальный ZIP Mutants Rising 1.0.3.");
             var block = new byte[1024 * 1024];
             using (var h = SHA256.Create())
             {
@@ -421,7 +421,7 @@ namespace MutantsRisingRU
 
         public string Run(string archive, string directory, bool verifyOnly, string masterPath = null)
         {
-            Check(File.Exists(archive), "Выберите ZIP с оригинальным модом Mutants Rising 1.0.0.");
+            Check(File.Exists(archive), "Выберите ZIP с оригинальным модом Mutants Rising 1.0.3.");
             string game = verifyOnly ? null : GameFolder(directory);
             Status(0, "Открываю архив");
             using (var stream = new FileStream(archive, FileMode.Open, FileAccess.Read, FileShare.Read))

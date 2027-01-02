@@ -25,7 +25,7 @@ class LinuxInstallTest(unittest.TestCase):
         self.save = Path("data/SaveGame/SLOT01/SAVE.DAT")
         self.config = b"[misc]\r\nDialogGenderWords = 0 ; test\r\nMySetting=42\r\n"
         source = b"{100}{Voice}{Hey!}\r\n"
-        for name, data in ((self.save, b"slot one"), (self.dialog, source), (ru.VERSION_FILE, b"1.0.3"),
+        for name, data in ((self.save, b"slot one"), (self.dialog, source), (ru.VERSION_FILE, b"1.0.4"),
                            ("ddraw.ini", self.config), ("data/config/game#patch.cfg", b"[dialog]\nkey=1\n"),
                            ("fallout2.cfg", b"personal"), ("f2_res.ini", b"resolution")):
             path = self.mod / name
@@ -36,7 +36,7 @@ class LinuxInstallTest(unittest.TestCase):
         expected = source.replace(b"Hey!", self.line.encode("cp1251"))
         rows = [row for row in ru.table() if row[0] in ru.GENDER_SETTINGS]
         rows.append((self.dialog, "msg", "file", ru.digest(source), len(expected), ru.digest(expected), "test.tsv"))
-        for change in (patch.object(ru, "VERSION_SHA", ru.digest(b"1.0.3")),
+        for change in (patch.object(ru, "VERSION_SHA", ru.digest(b"1.0.4")),
                        patch.object(ru, "DATA", self.root), patch.object(ru, "table", return_value=rows),
                        patch.object(ru.shutil, "disk_usage"), patch("builtins.print")):
             change.start()
@@ -56,6 +56,12 @@ class LinuxInstallTest(unittest.TestCase):
         self.assertEqual((self.mod / "fallout2.cfg").read_bytes(), b"personal")
         self.assertEqual((self.mod / "f2_res.ini").read_bytes(), b"resolution")
         self.assertIn(self.line, (self.mod / self.dialog).read_text("cp1251"))
+
+    def test_reject_already_translated_mod(self):
+        (self.mod / "README-RU.txt").touch()
+        with self.assertRaisesRegex(ValueError, "Перевод уже установлен"):
+            ru.install_in_place(self.mod)
+        self.assertFalse(list(self.root.glob("MutantsRising-before-RU-*")))
 
     def test_fallback_male(self):
         ru.install_in_place(self.mod, "male")
@@ -80,10 +86,10 @@ class LinuxInstallTest(unittest.TestCase):
 
     def test_wrong_version_or_modified_input(self):
         marker = self.mod / ru.VERSION_FILE
-        marker.write_bytes(b"1.0.1")
-        with self.assertRaisesRegex(ValueError, "1.0.3"):
-            ru.install_in_place(self.mod)
         marker.write_bytes(b"1.0.3")
+        with self.assertRaisesRegex(ValueError, r"1\.0\.4"):
+            ru.install_in_place(self.mod)
+        marker.write_bytes(b"1.0.4")
         (self.mod / self.dialog).write_bytes(b"custom")
         with self.assertRaisesRegex(ValueError, "Исходный файл"):
             ru.install_in_place(self.mod)
@@ -130,6 +136,7 @@ class FontTest(unittest.TestCase):
                 patch.object(ru.Master, "get") as get:
             installed = dict(ru.assembled(Path(tmp), master=Path(tmp) / "master.dat"))
         get.assert_not_called()
+        self.assertEqual(len(installed), 12)
         self.assertEqual(installed, {name: built[Path(name).name] for name in fonts.TARGETS})
 
     def test_missing_font_entry_stops_install(self):
@@ -179,51 +186,3 @@ class FontTest(unittest.TestCase):
         for i, text in messages("PIPBOY").items():
             if 400 <= i <= 420 or i >= 1000:
                 self.assertLessEqual(width(text), 175 if i < 1000 else 350, i)
-
-
-class FontRepairTest(unittest.TestCase):
-    def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.mod = Path(tmp.name) / "Fallout 2/MutantsRising"
-        for name in fonts.TARGETS | {ru.VERSION_FILE, "README-RU.txt", "data/SAVEGAME/SLOT01/SAVE.DAT", "ddraw.ini"}:
-            path = self.mod / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(name.encode())
-        marker = patch.object(ru, "VERSION_SHA", ru.digest(ru.VERSION_FILE.encode()))
-        marker.start()
-        self.addCleanup(marker.stop)
-
-    def test_only_fonts_change_and_repeat_is_safe(self):
-        saves = ru.save_hashes(self.mod)
-        ru.repair_fonts(self.mod)
-        ru.repair_fonts(self.mod)
-        backup, = self.mod.parent.glob("MutantsRising-before-fonts-*")
-        self.assertEqual(len(fonts.TARGETS), 12)
-        for name in fonts.TARGETS:
-            self.assertEqual((backup / name).read_bytes(), name.encode())
-            self.assertEqual((self.mod / name).read_bytes(), (ru.DATA / "new" / name).read_bytes())
-        self.assertEqual(ru.save_hashes(self.mod), saves)
-        self.assertEqual((self.mod / "ddraw.ini").read_bytes(), b"ddraw.ini")
-
-    def test_reject_symlink_before_changes(self):
-        path = self.mod / "mods/mr/font1.aaf"
-        path.unlink()
-        path.symlink_to(self.mod / "ddraw.ini")
-        with self.assertRaisesRegex(ValueError, "обычного файла"):
-            ru.repair_fonts(self.mod)
-        self.assertFalse(list(self.mod.parent.glob("MutantsRising-before-fonts-*")))
-        self.assertEqual((self.mod / "ddraw.ini").read_bytes(), b"ddraw.ini")
-
-    def test_rollback_if_a_font_cannot_be_replaced(self):
-        replace = Path.replace
-
-        def fail_one(path, target):
-            if path.name == "font2.aaf" and ".mr-fonts-" in str(path):
-                raise OSError("cannot replace font")
-            return replace(path, target)
-
-        with patch.object(Path, "replace", fail_one), self.assertRaisesRegex(OSError, "cannot replace font"):
-            ru.repair_fonts(self.mod)
-        for name in fonts.TARGETS:
-            self.assertEqual((self.mod / name).read_bytes(), name.encode())

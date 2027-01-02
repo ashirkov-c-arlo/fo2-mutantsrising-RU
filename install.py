@@ -20,10 +20,10 @@ DATA = ROOT / "patch"
 MANIFEST = DATA / "manifest.tsv"
 MOD = "MutantsRising/"
 DEST = "MutantsRising-RU"
-ORIGINAL_SHA = "f07443941c89eeeadf4f9cd5db2ade39cad8bf7fd10306ba86b2937f2ac9ce47"
-ARCHIVE_SIZE = 1265668868
-VERSION_FILE = "mods/mr/scripts/gl_ncr_loot_bag.int"
-VERSION_SHA = "34dc689d10eabd774f08030cc7f34c7046189d0711dabcb28e9c650188788cd6"
+ORIGINAL_SHA = "f1e1f2787694cda2485ebb043f5c1a3f504ba5d76445730205dfd2bbe04a9935"
+ARCHIVE_SIZE = 1088815823
+VERSION_FILE = "mods/mr/scripts/gl_npcarmor.int"
+VERSION_SHA = "e036a1df16ad9da3b70a7ea7c4a9374500abf31072cd20a86b26573dcc33c0c4"
 GENDER_SETTINGS = {
     "data/config/game#patch.cfg": (b"dialog", b"gender_words"),
     "ddraw.ini": (b"Misc", b"DialogGenderWords"),
@@ -56,7 +56,7 @@ def safe(name):
 def original(path):
     with open(path, "rb") as stream:
         require(os.fstat(stream.fileno()).st_size == ARCHIVE_SIZE,
-                "Нужен оригинальный ZIP Mutants Rising 1.0.3. Размер не совпадает.")
+                "Нужен оригинальный ZIP Mutants Rising 1.0.4. Размер не совпадает.")
         h = sha256()
         for block in iter(lambda: stream.read(1024 * 1024), b""):
             h.update(block)
@@ -363,54 +363,14 @@ def save_hashes(folder):
     return hashes
 
 
-def installed_mod(mod):
+def install_in_place(mod, gender=None):
     require(mod.is_dir() and not mod.is_symlink(), "Укажите папку установленного MutantsRising.")
     mod = mod.resolve()
     require((mod / VERSION_FILE).is_file() and digest(mod_file(mod, VERSION_FILE)) == VERSION_SHA,
-            "Нужна папка Mutants Rising 1.0.3, не папка Fallout 2.")
-    return mod
-
-
-def repair_fonts(mod):
-    mod = installed_mod(mod)
-    require((mod / "README-RU.txt").is_file(), "В этой папке нет установленного перевода.")
-    originals = {name: mod_file(mod, name) for name in fonts.TARGETS}
-    replacements = {}
-    for name, mode, base, before, size, after, data in table():
-        if name in fonts.TARGETS:
-            replacements[name] = assemble_one(b"", name, mode, before, size, after, data, False)
-    if originals == replacements:
-        print("Шрифт «Мохаве» уже установлен.")
-        return
-
-    backup = Path(tempfile.mkdtemp(dir=mod.parent, prefix=mod.name + "-before-fonts-"))
-    print(f"Резервная копия шрифтов: {backup}", flush=True)
-    with tempfile.TemporaryDirectory(dir=mod, prefix=".mr-fonts-") as tmp:
-        stage = Path(tmp)
-        for name, data in replacements.items():
-            (backup / name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(mod / name, backup / name)
-            require((backup / name).read_bytes() == originals[name], "Шрифт изменился: " + name)
-            (stage / name).parent.mkdir(parents=True, exist_ok=True)
-            (stage / name).write_bytes(data)
-            require((stage / name).read_bytes() == data, "Ошибка записи " + name)
-        replaced = []
-        try:
-            for name in replacements:
-                (stage / name).replace(mod / name)
-                replaced.append(name)
-        except BaseException:
-            for name in replaced:
-                (backup / name).replace(mod / name)
-            raise
-    print("Шрифт «Мохаве» установлен. Запустите игру заново.")
-
-
-def install_in_place(mod, gender=None):
-    mod = installed_mod(mod)
+            "Нужна папка Mutants Rising 1.0.4, не папка Fallout 2.")
     master = game_master(mod.parent)
     require(not (mod / "README-RU.txt").exists(),
-            "Перевод уже установлен. Для замены шрифта укажите --repair-fonts вместо --in-place.")
+            "Перевод уже установлен. Укажите чистую английскую версию мода.")
     require(shutil.disk_usage(mod.parent).free >= 2600000000, "Для копии нужно не менее 2,6 ГБ.")
     print("Проверяю исходные файлы и собираю перевод…", flush=True)
     translated = dict(assembled(mod, master=master))
@@ -490,13 +450,11 @@ def refresh_manifest(z, master=None):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Русификация Mutants Rising 1.0.3")
+    parser = argparse.ArgumentParser(description="Русификация Mutants Rising 1.0.4")
     parser.add_argument("archive", nargs="?", type=Path, help="Оригинальный архив мода")
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--in-place", type=Path, metavar="MOD",
                          help="Установить перевод поверх MutantsRising и сохранить оригинал")
-    actions.add_argument("--repair-fonts", type=Path, metavar="MOD",
-                         help="Установить только шрифт «Мохаве» для действующего перевода")
     actions.add_argument("--game", type=Path, help="Папка Fallout 2 с master.dat и critter.dat")
     actions.add_argument("--overlay", type=Path, help="Создать ZIP перевода для ручной установки")
     actions.add_argument("--verify", action="store_true", help="Собрать и проверить в памяти")
@@ -506,11 +464,6 @@ def main():
     parser.add_argument("--gender", choices=("male", "female"),
                         help="Только для --in-place: задать род героя, если движок не выбирает его сам")
     args = parser.parse_args()
-    if args.repair_fonts:
-        if args.archive or args.master or args.gender:
-            parser.error("Для --repair-fonts укажите только папку мода.")
-        repair_fonts(args.repair_fonts)
-        return
     if args.in_place:
         if args.archive or args.master:
             parser.error("Для --in-place укажите только папку мода, без ZIP и --master.")
@@ -524,7 +477,7 @@ def main():
         create_zip(args.bundle, bundle())
         return
     if not args.archive:
-        parser.error("Укажите оригинальный ZIP версии 1.0.3.")
+        parser.error("Укажите оригинальный ZIP версии 1.0.4.")
     with original(args.archive) as z:
         if args.game:
             install(z, args.game)

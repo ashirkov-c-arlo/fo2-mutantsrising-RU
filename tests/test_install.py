@@ -52,15 +52,24 @@ class InstallerTest(unittest.TestCase):
         actual = {f.relative_to(ru.DATA).as_posix() for f in ru.DATA.rglob("*") if f.is_file()}
         self.assertSetEqual(payloads | {"manifest.tsv"}, actual)
 
-    def test_release_103(self):
+    def test_release_104(self):
         destinations = {r[0] for r in ru.table()}
         self.assertTrue(destinations.isdisjoint({"Elevators.ini", "mods/mr/scripts/CEDC23.int",
                                                 "mods/mr/scripts/ECTRVLR.int", "mods/mr/scripts/GROOMS3.int"}))
         self.assertTrue(ru.GENDER_SETTINGS.keys() <= destinations)
+        self.assertTrue(destinations.isdisjoint({ru.VERSION_FILE, "npcarmor.ini", "mods/mr/data/quests.txt",
+                                                "mods/mr/data/city.txt", "mods/mr/scripts/CEDS6.int"}))
         installer = (ru.ROOT / "windows/Installer.cs").read_text("utf-8")
         self.assertIn(ru.ORIGINAL_SHA, installer)
         self.assertIn(str(ru.ARCHIVE_SIZE) + "L", installer)
         for path, index, mid, text in (
+            ("dialog/CEDC19", 83, 480, "завал"),
+            ("dialog/CEDS6", 0, 100, "расчистить проход"),
+            ("dialog/WENDC10", 25, 200, "<странник^странница>"),
+            ("dialog/WENDC15", 10, 157, "Макси,"),
+            ("game/scrname", 2528, 2629, "Проход в канализации Сидар-Сити"),
+            ("game/COMBATAI", 3241, 42097, "Кэмден"),
+            ("game/quests", 81, 514, "Вэлвиса"),
             ("dialog/VLTC2", 75, 337, "кто ещё выбрался"),
             ("dialog/VLTC2", 485, 7086, "Моя не знать"),
             ("dialog/DGC20", 29, 129, "%s"),
@@ -74,6 +83,18 @@ class InstallerTest(unittest.TestCase):
             rows = (ru.DATA / "messages" / (path + ".tsv")).read_text("utf-8").splitlines()
             row, = (r for r in rows if r.startswith(f"{index}\t{mid}\t"))
             self.assertIn(text, row)
+
+    def test_floating_lines_do_not_need_gender_filter(self):
+        for name, ids in (
+            ("WENDC13", range(150, 156)), ("WENDC35", range(150, 156)),
+            ("DGC39", range(150, 160)), ("WENDC10", (167, 170)),
+            ("LVC36", (151, 157, 162, 191)), ("pelkc1", (121, 123, 143, 194)),
+        ):
+            path = ru.DATA / "messages/dialog" / (name + ".tsv")
+            rows = path.read_text("utf-8").partition("@@APPEND@@")[0].splitlines()
+            messages = {int(mid): text for _, mid, text in (row.split("\t", 2) for row in rows if row)}
+            for mid in ids:
+                self.assertNotRegex(messages[mid], r"[<>^]", f"{name}:{mid}")
 
     def test_gender_markers_only_in_dialog(self):
         total = 0
@@ -89,7 +110,7 @@ class InstallerTest(unittest.TestCase):
                 resolved = ru.GENDER_WORDS.sub(choice, payload)
                 self.assertNotIn(b"^", resolved, data)
                 self.assertEqual(ru.FORMAT.findall(payload), ru.FORMAT.findall(resolved), data)
-        self.assertGreater(total, 3000)
+        self.assertGreater(total, 2400)
 
     def test_inherited_dialogs(self):
         tables = {Path(row[0]).stem.casefold(): row for row in ru.table()

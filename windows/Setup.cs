@@ -90,14 +90,14 @@ namespace MutantsRisingRU
             ForeColor = ink;
             Font = Face(15, false, false);
             Caption("FALLOUT 2     /     РУССКАЯ ЛОКАЛИЗАЦИЯ", 30, 17, 510, 22, 14, primary, true, true);
-            var version = Caption("ДЛЯ  1.0.3", 532, 17, 124, 22, 14, amber, true, true);
+            var version = Caption("ДЛЯ  1.0.4", 532, 17, 124, 22, 14, amber, true, true);
             version.TextAlign = ContentAlignment.MiddleRight;
             Caption("Mutants Rising", 28, 40, 464, 60, 42, ink, true);
             Caption("Перевод текста и графики • Субтитры • Кириллические шрифты",
                 30, 101, 638, 26, 16, subtle);
 
             Caption("01   Оригинальный ZIP с модом", 30, 154, 625, 27, 16, ink, true);
-            archive = Entry("Архив Mutants Rising 1.0.3", 187);
+            archive = Entry("Архив Mutants Rising 1.0.4", 187);
             openArchive = ActionButton("Обзор…", 538, 187, 118, 41);
             openArchive.Click += PickArchive;
 
@@ -140,7 +140,7 @@ namespace MutantsRisingRU
         {
             using (var picker = new OpenFileDialog())
             {
-                picker.Title = "Оригинальный архив Mutants Rising 1.0.3";
+                picker.Title = "Оригинальный архив Mutants Rising 1.0.4";
                 picker.Filter = "Архив ZIP|*.zip";
                 picker.RestoreDirectory = true;
                 if (picker.ShowDialog(this) == DialogResult.OK) archive.Text = picker.FileName;
